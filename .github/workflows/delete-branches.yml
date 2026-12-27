@@ -1,0 +1,43 @@
+name: Delete finished branches
+
+# Keeps only main and develop. After each merge it deletes the branches whose pull request is merged
+# or closed. A branch stays if a pull request is open for it, if it never had one, or if it has
+# commits that its pull request does not know. GitHub keeps the commits of a deleted branch with its
+# pull request ("Restore branch"). The repository setting "Automatically delete head branches" must
+# stay off: a release merges develop into main, so the setting would delete develop.
+on:
+  push:
+    branches: [main, develop]
+
+permissions: {}
+
+concurrency:
+  group: delete-branches
+  cancel-in-progress: false
+
+jobs:
+  delete:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - name: Delete the branches of merged and closed pull requests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          sleep 15 # GitHub marks the pull request as merged a moment after the push
+          open=$(gh pr list --state open --limit 1000 --json headRefName --jq '.[].headRefName')
+          finished=$(gh pr list --state closed --limit 1000 --json headRefName,headRefOid,isCrossRepository \
+            --jq '.[] | select(.isCrossRepository | not) | "\(.headRefName) \(.headRefOid)"')
+          branches=$(gh api --paginate "repos/$GH_REPO/branches?per_page=100" --jq '.[] | "\(.name) \(.commit.sha)"')
+          while read -r name sha; do
+            case "$name" in main | develop) continue ;; esac
+            if grep -qxF -- "$name" <<<"$open"; then echo "$name: open pull request, kept"; continue; fi
+            if ! grep -qxF -- "$name $sha" <<<"$finished"; then echo "$name: work outside a finished pull request, kept"; continue; fi
+            gh api -X DELETE "repos/$GH_REPO/git/refs/heads/$name" --silent
+            echo "$name: deleted ($sha)"
+          done <<<"$branches"
