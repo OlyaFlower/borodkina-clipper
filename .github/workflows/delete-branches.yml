@@ -30,7 +30,9 @@ jobs:
         run: |
           set -euo pipefail
           sleep 15 # GitHub marks the pull request as merged a moment after the push
-          git init -q .delete-branches && cd .delete-branches
+          rm -rf .delete-branches # left over if an earlier run was interrupted
+          git init -q .delete-branches
+          cd .delete-branches
           git config credential.helper '!gh auth git-credential'
           url="https://github.com/$GH_REPO.git"
           branches=$(git ls-remote --heads "$url")
